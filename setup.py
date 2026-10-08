@@ -6,6 +6,7 @@ setup(
     packages=['dataxsl', 'dataxsl.excel', 'dataxsl.mysql', 'dataxsl.oracle', 'dataxsl.postgresql', 'dataxsl.restapi'],
     package_dir={'': 'src'},
     python_requires='>=3.12',
+    entry_points={'console_scripts': ['dataxsl=dataxsl.cli:main']},
     install_requires=[
         'jsonschema>=4.18,<5', 'PyYAML>=6,<7', 'pandas>=2.0,<3',
         'python-calamine>=0.5,<1', 'msoffcrypto-tool>=5,<6',

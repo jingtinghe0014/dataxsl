@@ -84,3 +84,16 @@ python main.py -job examples/excel-to-postgresql.json \
 python main.py -job examples/excel-to-oracle.json \
   -p input_path=/path/to/input.xlsx -p biz_date=2026-09-28
 ```
+
+## Wheel 打包与测试环境安装
+
+```bash
+python -m pip wheel --no-deps --no-build-isolation --wheel-dir dist .
+# 测试环境要求 Python 3.12+，pip 将从配置的软件源安装依赖。
+python -m pip install --upgrade --force-reinstall dataxsl-1.1.1-py3-none-any.whl
+python -m dataxsl --help
+python -m dataxsl -job /path/to/job.json -p bizDate=20240731 -p bizYear=2024
+# 也可使用安装后生成的 dataxsl 命令，参数相同。
+```
+
+wheel 包含程序和命令行入口，不包含业务 Job、输入文件、凭据或依赖的二进制包；请单独准备测试 Job 和数据。日志配置沿用当前工作目录下的 `config/logging-<APP_ENV>.yaml` 或 `config/logging.yaml`，缺省时输出 INFO 控制台日志。已有源码启动方式 `python main.py` 保留。无网络的测试环境需另行准备与其操作系统及 Python 版本匹配的依赖 wheel。
