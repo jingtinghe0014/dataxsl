@@ -2,6 +2,7 @@ import asyncio
 import argparse
 from aiodataxsl.core import DataXslContext
 from aiodataxsl.logging_config import LoggingManager
+import sys
 
 logger = LoggingManager.get_logger(__name__)
 

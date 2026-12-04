@@ -2,12 +2,19 @@ from setuptools import setup
 
 setup(
     name='dataxsl',
-    version='1.0.0',
-    packages=['dataxsl', 'dataxsl.excel', 'dataxsl.mysql', 'dataxsl.oracle'],
+    version='1.1.1',
+    packages=['dataxsl', 'dataxsl.excel', 'dataxsl.mysql', 'dataxsl.oracle', 'dataxsl.postgresql', 'dataxsl.restapi'],
     package_dir={'': 'src'},
-    url='',
-    license='APACHE 2.0',
+    python_requires='>=3.12',
+    entry_points={'console_scripts': ['dataxsl=dataxsl.cli:main']},
+    install_requires=[
+        'jsonschema>=4.18,<5', 'PyYAML>=6,<7', 'pandas>=2.0,<3',
+        'python-calamine>=0.5,<1', 'msoffcrypto-tool>=5,<6',
+        'PyMySQL>=1.1,<2', 'psycopg[binary]>=3.1,<4', 'pycryptodome>=3.18,<4',
+        'requests>=2.32,<3', 'oracledb>=3.4,<4',
+    ],
+    license='Apache-2.0',
     author='carlostevez',
     author_email='tevez0014@163.com',
-    description=''
+    description='Single-pipeline offline data conversion',
 )
