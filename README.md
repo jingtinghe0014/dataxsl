@@ -26,7 +26,22 @@ python main.py -job examples/excel-to-mysql.json -p input_path=/path/to/input.xl
 PYTHONPATH=src python -B -m unittest discover -s tests/unit -t . -v
 ```
 
-当前可用链路为 Excel / REST API → MySQL / PostgreSQL / Oracle。多进程版已加入严格校验、故障退出、资源清理和读写列数检查（字段按位置对应）；异步版仍处于规划阶段。数据库操作按批次提交，失败不会撤销此前已提交的批次。
+当前可用链路为 Excel / REST API / MDB → MySQL / PostgreSQL / Oracle。多进程版已加入严格校验、故障退出、资源清理和读写列数检查（字段按位置对应）；异步版仍处于规划阶段。数据库操作按批次提交，失败不会撤销此前已提交的批次。
+
+### MDB 文件读取
+
+`mdb_reader` 通过 ODBC 只读访问 Access `.mdb` 表，使用 fetchmany 按 chunk_size 分批输出 DataFrame，接入现有 1 读 + N 写多进程流水线。支持路径、表名、驱动、选列及可选类型转换；默认保留数据库原生类型，可在 Writer 中完成转换。
+
+```bash
+python -m pip install -e '.[mdb]'
+# macOS 还需 brew install mdbtools unixodbc；Windows 需 Access ODBC 驱动。
+python main.py -job examples/test_products.json \
+  -p input_path=tests/data/mdb/sample20261130.mdb -p source_table=Products
+```
+
+Windows、macOS、Linux 统一使用 `"driver": "auto"`，通过 pyodbc 自动定位平台的 Access / MDBTools ODBC 驱动；Linux 支持 multiarch、lib64 等常见库路径。非标准安装可设置环境变量 `DATAXSL_MDB_DRIVER`，或在 Job 中指定驱动名/库路径。各平台仍需安装对应的系统驱动。
+
+详见 [MDB Reader](docs/mdb-reader.md)，配置示例：[MySQL](examples/mdb-to-mysql.json)、[PostgreSQL](examples/mdb-to-postgresql.json)、[Oracle](examples/mdb-to-oracle.json)。运行前设置目标数据库环境变量并创建目标表。
 
 ### Excel 读取类型转换
 

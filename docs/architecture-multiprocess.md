@@ -1,10 +1,10 @@
 # DataXSL 多进程模型架构方案
 
-> 更新日期：2026-09-29。本篇描述 `main.py` / `src/dataxsl` 的当前实现，包含 Excel / REST API Reader、独立的 MySQL / PostgreSQL / Oracle Writer 及后续连接器边界。异步混合模型仍是独立规划，见 [异步模型架构方案](architecture-async.md)。
+> 更新日期：2026-12-04。本篇描述 `main.py` / `src/dataxsl` 的当前实现，包含 Excel / REST API / MDB Reader、独立的 MySQL / PostgreSQL / Oracle Writer 及后续连接器边界。异步混合模型仍是独立规划，见 [异步模型架构方案](architecture-async.md)。
 
 ## 1. 定位与运行模型
 
-DataXSL 是离线数据转换工具。简单多进程模型固定为**一条流水线：1 个读进程 + N 个写进程**，不按 channel 分片。目前可用插件是 ExcelReader、RestAPIReader、MySQLWriter、PostgreSQLWriter 和 OracleWriter。
+DataXSL 是离线数据转换工具。简单多进程模型固定为**一条流水线：1 个读进程 + N 个写进程**，不按 channel 分片。目前可用插件是 ExcelReader、RestAPIReader、MDBReader、MySQLWriter、PostgreSQLWriter 和 OracleWriter。
 
 | 配置 | 当前语义 |
 | --- | --- |
@@ -31,6 +31,7 @@ DataXSL 是离线数据转换工具。简单多进程模型固定为**一条流�
 | `src/dataxsl/register.py` | 插件名称到类的注册与查找 |
 | `src/dataxsl/excel/excel_reader.py` | Excel 解密、表头检查、分批、选列、空值处理与连续 IDX |
 | `src/dataxsl/restapi/restapi_reader.py` | HTTP 请求、可配置 Token 认证/刷新、分页、源列索引/类型处理和 DataFrame 分批 |
+| `src/dataxsl/mdb/mdb_reader.py` | ODBC 只读表扫描、fetchmany 分批、选列、可选类型转换和连接清理 |
 | `src/dataxsl/mysql/mysql_writer.py` | 独立实现 MySQL 参数校验、字段处理、连接、批次提交、计时和异常清理 |
 | `src/dataxsl/postgresql/postgresql_writer.py` | 独立实现 PostgreSQL 参数校验、字段处理、连接、批次提交、计时和异常清理 |
 | `src/dataxsl/oracle/oracle_writer.py` | 独立实现 Oracle 配置校验、位置绑定、连接、批次提交、计时和异常清理 |
@@ -41,7 +42,7 @@ DataXSL 是离线数据转换工具。简单多进程模型固定为**一条流�
 | `examples/excel-to-postgresql.json` | PostgreSQL 连接、schema 表名、会话超时及按位置写入示例 |
 | `tests/unit/`、`tests/worker_scenario.py` | 配置、Excel、模拟 SQL、CLI 及真实多进程故障测试 |
 
-包导入只注册已实现的 `excel_reader`、`restapi_reader`、`mysql_writer`、`postgresql_writer`、`oracle_writer`，不初始化文件日志。MySQLReader、PostgreSQLReader、OracleReader 和其他 Writer（包括 REST Writer）仍是占位实现，不能通过 Job 使用。
+包导入只注册已实现的 `excel_reader`、`restapi_reader`、`mdb_reader`、`mysql_writer`、`postgresql_writer`、`oracle_writer`，不初始化文件日志。MySQLReader、PostgreSQLReader、OracleReader 和其他 Writer（包括 REST Writer）仍是占位实现，不能通过 Job 使用。
 
 本次核对时源码已无 `src/dataxsl/txt`。此前文档中的 TextReader/压缩文本缺陷属于历史实现，未在此次修复中恢复或扩展该插件。
 
@@ -206,6 +207,16 @@ Reader 子进程在 finally 中执行 cleanup；主进程也清理自身插件�
 
 未执行源文件内容的全部预扫描，不能保证所有脏数据都在 pre_sql 前发现。Calamine/工作簿缓冲不受 batch 队列容量严格限制。
 
+### 5.1 MDB 文件读取
+
+Windows、macOS、Linux 共用 pyodbc 接口和 `driver: "auto"` 配置。驱动解析依次使用显式配置、`DATAXSL_MDB_DRIVER` 环境变量、平台注册名称、系统库发现；Linux 覆盖当前 Python 架构的 multiarch、lib64 和常规安装路径。系统 ODBC 驱动仍需独立安装。
+
+`mdb_reader` 使用可选依赖 pyodbc 和平台 Access/MDBTools ODBC 驱动，1 个读进程独立连接本地文件，按表 SELECT 并用 fetchmany 分批；保持主进程 validate → pre_deal → process_data → post_deal → invoke_hook 顺序。校验阶段检查文件、依赖和配置，读进程初始化才检查表与实际列数。连接、游标不参与 spawn 序列化。
+
+chunk_size 默认 1000；use_cols 按表字段位置选列，column 的 index/type/format 指选列后的输出位置。缺省保持驱动返回的原生类型，可将转换留给并行 Writer。保留 None 和空字符串，不删除全空行。Writer 按位置写入，不增加名称映射。
+
+Access 驱动使用只读连接；MDBTools 自身只读，但不传其不支持的 readonly 属性，DBQ 使用兼容格式。尾批次不足 chunk_size 时立即结束，避免 MDBTools EOF 后重启扫描。失败和取消时释放资源，结束标记仍由引擎发送。说明及配置见 [MDB Reader](mdb-reader.md)。
+
 ## 6. MySQL / PostgreSQL / Oracle 按列顺序写入、类型与事务
 
 ### 6.1 读写字段按位置对应
@@ -303,6 +314,7 @@ MySQL 连接默认 `connect_timeout=10`、`read_timeout=30`、`write_timeout=30`
 主进程在执行任何 pre_deal 之前，分别调用一次 Reader.validate 和 Writer.validate。Job 结构由 config.py 的 JOB_SCHEMA 校验；插件参数由插件自身的 EXCEL_READER_SCHEMA、RESTAPI_READER_SCHEMA、MYSQL_WRITER_SCHEMA、POSTGRESQL_WRITER_SCHEMA 校验，复用 config.py 的 validate_schema。校验器基于 JSON Schema Draft 7，统一报告字段路径与违反的规则，不输出配置原值、密码或 SQL 内容。
 
 - Excel Schema：路径和 Sheet 名称、密码类型、批大小、表头索引、跳过行、选列索引及去重、IDX 开关、column 的 index/type/format 与重复索引检查。历史 parallel 和 encode 仍为兼容参数，不影响读取行为。
+- MDB Schema：文件路径、表名、驱动、可选密码、批大小、连接/查询超时、use_cols 及 column 的 index/type/format；MDBTools 不接受密码和查询超时，真实列宽在读进程初始化检查。
 - REST Schema：HTTP URL、GET/POST、JSON 数据路径、请求头及参数、用户名密码认证（URL 路径模板或参数）与 Token 提取配置、分页元数据路径、批大小、毫秒超时、额外重试次数、退避系数和源列索引/类型。
 - MySQL Schema：目标表和列名、重复目标列、insert 模式、session/pre_sql/post_sql 结构、常量值、column_types 类型定义、连接参数名称、端口和超时范围。其他受支持的驱动参数保留透传；驱动特有语义由 PyMySQL 检查。
 - Oracle Schema：连接地址三选一、用户名密码、端口和超时范围、可选 schema、目标标识符与大小写归一后的重复列检查；拒绝 autocommit=true 和未知参数。
@@ -388,7 +400,7 @@ PYTHONPATH=src python -B -m unittest discover -s tests/unit -t . -v
 1. 全作业原子发布、幂等重试和断点续传尚未实现，前后 SQL 与批次提交仍独立。
 2. 读写字段按位置对应，作业配置需保证字段顺序一致；不自动检测同列数的语义错位。
 3. 历史 ENC 密钥仍有兼容回退，不能替代独立凭据管理。
-4. TextReader、数据库 Reader、REST Writer 等不在当前可用插件中，不恢复已移除实现或扩展占位能力。
+4. TextReader、服务端数据库 Reader、REST Writer 等不在当前可用插件中，不恢复已移除实现或扩展占位能力。
 5. 不实现多 channel 分片，也不在简单模型中引入协程队列。
 6. 故障/取消提供有期限的退出路径；没有为所有正常作业设置全局运行时限，数据库 I/O 依靠连接参数的超时。
 
