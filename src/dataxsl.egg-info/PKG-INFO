@@ -1,26 +1,12 @@
 Metadata-Version: 2.4
 Name: dataxsl
-Version: 1.1.1
-Summary: Single-pipeline offline data conversion
+Version: 1.0.0
+Home-page: 
 Author: carlostevez
 Author-email: tevez0014@163.com
-License: Apache-2.0
-Requires-Python: >=3.12
+License: APACHE 2.0
 License-File: LICENSE
-Requires-Dist: jsonschema<5,>=4.18
-Requires-Dist: PyYAML<7,>=6
-Requires-Dist: pandas<3,>=2.0
-Requires-Dist: python-calamine<1,>=0.5
-Requires-Dist: msoffcrypto-tool<6,>=5
-Requires-Dist: PyMySQL<2,>=1.1
-Requires-Dist: psycopg[binary]<4,>=3.1
-Requires-Dist: pycryptodome<4,>=3.18
-Requires-Dist: requests<3,>=2.32
-Requires-Dist: oracledb<4,>=3.4
 Dynamic: author
 Dynamic: author-email
 Dynamic: license
 Dynamic: license-file
-Dynamic: requires-dist
-Dynamic: requires-python
-Dynamic: summary
