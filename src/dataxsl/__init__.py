@@ -11,4 +11,4 @@ from .postgresql import postgresql_writer
 from .oracle import oracle_writer
 from .restapi import restapi_reader
 
-__all__ = ['LoggingManager', 'get_logger', 'excel_reader', 'mysql_writer', 'postgresql_writer', 'oracle_writer', 'restapi_reader']
+__all__ = ['__version__', 'LoggingManager', 'get_logger', 'excel_reader', 'mysql_writer', 'postgresql_writer', 'oracle_writer', 'restapi_reader']
