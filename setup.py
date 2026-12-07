@@ -3,7 +3,7 @@ from setuptools import setup
 setup(
     name='dataxsl',
     version='1.1.1',
-    packages=['dataxsl', 'dataxsl.excel', 'dataxsl.mysql', 'dataxsl.oracle', 'dataxsl.postgresql', 'dataxsl.restapi', 'dataxsl.mdb'],
+    packages=['dataxsl', 'dataxsl.excel', 'dataxsl.mysql', 'dataxsl.oracle', 'dataxsl.postgresql', 'dataxsl.restapi', 'dataxsl.mdb', 'dataxsl.starrocks'],
     package_dir={'': 'src'},
     python_requires='>=3.12',
     entry_points={'console_scripts': ['dataxsl=dataxsl.cli:main']},

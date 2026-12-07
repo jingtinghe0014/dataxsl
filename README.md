@@ -26,7 +26,11 @@ python main.py -job examples/excel-to-mysql.json -p input_path=/path/to/input.xl
 PYTHONPATH=src python -B -m unittest discover -s tests/unit -t . -v
 ```
 
-当前可用链路为 Excel / REST API / MDB → MySQL / PostgreSQL / Oracle。多进程版已加入严格校验、故障退出、资源清理和读写列数检查（字段按位置对应）；异步版仍处于规划阶段。数据库操作按批次提交，失败不会撤销此前已提交的批次。
+当前可用链路为 Excel / REST API / MDB → MySQL / PostgreSQL / Oracle / StarRocks。多进程版已加入严格校验、故障退出、资源清理和读写列数检查（字段按位置对应）；异步版仍处于规划阶段。数据库操作按批次提交，失败不会撤销此前已提交的批次。
+
+### StarRocks 写入
+
+`starrocks_writer` 使用 Stream Load，每个写进程通过独立 HTTP Session 上传 DataFrame 批次，支持位置对应、类型转换、附加字段和同 label 重试。`db_config.http_port` 默认 8030；前后 SQL 可选，使用 `db_config.port`（默认 9030）。配置与提交语义见 [StarRocks Writer](docs/starrocks-writer.md)，完整示例见 [MDB → StarRocks](examples/mdb-to-starrocks.json)。
 
 ### MDB 文件读取
 

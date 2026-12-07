@@ -18,11 +18,12 @@
 | MySQL 写入 | 已实现 `mysql_writer` | 待实现线程适配与装配 |
 | PostgreSQL 写入 | 已实现 `postgresql_writer`，使用 Psycopg 3 同步连接 | 待实现线程适配与装配 |
 | Oracle 写入 | 已实现 `oracle_writer`，使用 python-oracledb 同步连接 | 待实现线程适配与装配 |
+| StarRocks 写入 | 已实现 `starrocks_writer`，HTTP Stream Load 按批提交 | 待实现线程适配与装配 |
 | MDB 文件读取 | 已实现 mdb_reader，ODBC 按表只读分批 | 待实现线程适配与装配 |
 | 服务端数据库读取 | 尚未实现可用 Reader | 按键分片及 Reader 均为后续目标 |
 | 执行单元与队列 | 1 个读进程 + N 个写进程，共享有界阻塞队列 | 目标为每通道 1 个读线程 + N 个写线程，由协程操作通道独立的有界异步队列 |
 
-多进程版的 MySQLWriter、PostgreSQLWriter 与 OracleWriter 分别直接实现 Writer 接口，各自负责参数校验、字段处理、连接、批次写入、提交、异常清理和计时。保留独立实现，方便各连接器后续演进；每个写进程独立创建和使用资源。
+多进程版的 MySQLWriter、PostgreSQLWriter、OracleWriter 与 StarRocksWriter 分别直接实现 Writer 接口，各自负责参数校验、字段处理、连接、批次写入、提交、异常清理和计时。保留独立实现，方便各连接器后续演进；每个写进程独立创建和使用资源。
 
 后续 Iceberg、Hadoop、Greenplum 等连接器按各自目标存储的能力实现 Reader / Writer 接口。公共接口只约束生命周期、批次传递、结果与清理，不统一要求 SQL、游标或数据库事务；配置及提交语义由具体连接器定义。这些连接器尚未实现。
 
@@ -31,6 +32,8 @@
 运行示例：[Excel → MySQL](../examples/excel-to-mysql.json)、[Excel → PostgreSQL](../examples/excel-to-postgresql.json)、[Excel → Oracle](../examples/excel-to-oracle.json)、[REST API → MySQL](../examples/restapi-to-mysql.json)。均使用 `main.py`；异步版尚无可用的对应执行链路。REST 认证和分页配置详见 [REST API Reader](restapi-reader.md)。
 
 MDB 文件读取和平台驱动配置见 [MDB Reader](mdb-reader.md)，完整示例见 [MDB → MySQL](../examples/mdb-to-mysql.json)。
+
+StarRocks Stream Load 的配置、重试和提交边界见 [StarRocks Writer](starrocks-writer.md)，完整示例见 [MDB → StarRocks](../examples/mdb-to-starrocks.json)。
 
 ## 两种模型的边界
 
