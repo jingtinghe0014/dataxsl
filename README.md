@@ -107,12 +107,66 @@ python main.py -job examples/excel-to-oracle.json \
 ## Wheel 打包与测试环境安装
 
 ```bash
-python -m pip wheel --no-deps --no-build-isolation --wheel-dir dist .
-# 测试环境要求 Python 3.12+，pip 将从配置的软件源安装依赖。
-python -m pip install --upgrade --force-reinstall dataxsl-1.1.1-py3-none-any.whl
+python -m pip wheel --no-deps --wheel-dir dist .
+python -m pip install ./dist/dataxsl-1.1.2-py3-none-any.whl
 python -m dataxsl --help
 python -m dataxsl -job /path/to/job.json -p bizDate=20240731 -p bizYear=2024
 # 也可使用安装后生成的 dataxsl 命令，参数相同。
 ```
 
-wheel 包含程序和命令行入口，不包含业务 Job、输入文件、凭据或依赖的二进制包；请单独准备测试 Job 和数据。日志配置沿用当前工作目录下的 `config/logging-<APP_ENV>.yaml` 或 `config/logging.yaml`，缺省时输出 INFO 控制台日志。已有源码启动方式 `python main.py` 保留。无网络的测试环境需另行准备与其操作系统及 Python 版本匹配的依赖 wheel。
+[`requirements.txt`](requirements.txt) 声明同步 CLI 和连接器的直接运行依赖，Setuptools 将其写入 wheel 元数据。安装 wheel 时，pip 会从配置的软件源解析并安装这些依赖。离线部署需为目标 Linux 架构和 Python 版本准备依赖 wheel。
+
+请为运行环境提供业务 Job JSON、输入文件及数据库凭据。日志配置沿用当前工作目录下的 `config/logging-<APP_ENV>.yaml` 或 `config/logging.yaml`，缺省时输出 INFO 控制台日志。已有源码启动方式 `python main.py` 保留。
+
+### Docker 与 Dagster
+
+将 `dist/dataxsl-1.1.2-py3-none-any.whl` 复制到 Dagster `user_code` 服务的 Docker 构建上下文根目录。在该服务的 Dockerfile 中加入以下步骤。若作业由独立的运行容器执行，也需在其镜像中安装 wheel。
+
+```dockerfile
+COPY dataxsl-1.1.2-py3-none-any.whl /tmp/
+RUN python -m pip install --no-cache-dir /tmp/dataxsl-1.1.2-py3-none-any.whl
+```
+
+读取 MDB 时，将安装目标改为 `'/tmp/dataxsl-1.1.2-py3-none-any.whl[mdb]'`。Debian slim 镜像还需安装 `unixodbc` 和 `odbc-mdbtools`。在执行作业的容器内挂载 Job JSON 和输入数据，并按 Job 所需注入环境变量。
+
+在已有 Dagster 项目的 `defs` 目录中添加以下定义。`check=True` 让 CLI 的非零退出码标记 Dagster 步骤失败。
+
+```python
+import subprocess
+import sys
+
+import dagster as dg
+
+
+class DataxslConfig(dg.Config):
+    job_path: str
+    params: dict[str, str] = {}
+
+
+@dg.op
+def run_dataxsl(config: DataxslConfig) -> None:
+    command = [sys.executable, "-m", "dataxsl", "-job", config.job_path]
+    for key, value in config.params.items():
+        command.extend(["-p", f"{key}={value}"])
+    try:
+        subprocess.run(command, check=True)
+    except subprocess.CalledProcessError as exc:
+        raise dg.Failure(f"DataXSL 退出码为 {exc.returncode}，详见计算日志。") from None
+
+
+@dg.job
+def dataxsl_job():
+    run_dataxsl()
+```
+
+在 Dagster Launchpad 或调度定义中提供运行配置。`job_path` 和输入文件路径以执行容器内的挂载位置为准，凭据通过环境变量传入。
+
+```yaml
+ops:
+  run_dataxsl:
+    config:
+      job_path: /jobs/excel-to-mysql.json
+      params:
+        input_path: /data/input.xlsx
+        biz_date: "2026-12-11"
+```

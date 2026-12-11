@@ -1,3 +1,27 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
+
+[project]
+name = "dataxsl"
+dynamic = ["version", "dependencies"]
+description = "Single-pipeline offline data conversion"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "carlostevez", email = "tevez0014@163.com" }]
+
+[project.scripts]
+dataxsl = "dataxsl.cli:main"
+
+[project.optional-dependencies]
+mdb = ["pyodbc>=5.1,<6"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["dataxsl", "dataxsl.*"]
+namespaces = false
+
+[tool.setuptools.dynamic]
+version = { attr = "dataxsl.__version__" }
+dependencies = { file = ["requirements.txt"] }

@@ -10,7 +10,7 @@ Python 3.12+，在项目目录执行：
 python -m pip install -e '.[mdb]'
 ```
 
-`pyodbc>=5.1,<6` 是可选依赖；只使用其他连接器时无需安装它。安装 wheel 时可使用 `python -m pip install './dataxsl-1.1.1-py3-none-any.whl[mdb]'`，但 wheel 必须是包含 MDB Reader 的新构建。
+`pyodbc>=5.1,<6` 是可选依赖；只使用其他连接器时无需安装它。安装 wheel 时可使用 `python -m pip install './dist/dataxsl-1.1.2-py3-none-any.whl[mdb]'`。
 
 ### Windows
 

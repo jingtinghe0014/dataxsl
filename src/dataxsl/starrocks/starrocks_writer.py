@@ -21,6 +21,12 @@ from dataxsl.utils import resolve_secret
 from dataxsl.writer import Writer
 
 logger = logging.getLogger(__name__)
+
+
+class _RetryableLoadError(RuntimeError):
+    """Contains only a sanitized transport failure, never a server body or credential."""
+
+
 NAME = {'type': 'string', 'pattern': r'^[A-Za-z_][A-Za-z0-9_]*$'}
 TEXT = {'type': 'string', 'minLength': 1, 'pattern': r'^[^\x00\r\n]+$'}
 POSITIVE = {'type': 'number', 'exclusiveMinimum': 0}
@@ -178,13 +184,29 @@ class StarRocksWriter(Writer):
     def post_deal(self):
         self._execute_sql(self.config['post_sql'])
 
+    @staticmethod
+    def _endpoint_context(url, redirects):
+        parsed = urlsplit(url)
+        host = parsed.hostname or ''
+        host = f'[{host}]' if ':' in host else host
+        port = parsed.port or (443 if parsed.scheme == 'https' else 80)
+        stage = 'initial endpoint' if redirects == 0 else f'redirect target (hop {redirects})'
+        return f'{stage} {parsed.scheme}://{host}:{port}'
+
+    def _request(self, session, url, payload, headers, redirects):
+        try:
+            return session.put(url, data=payload, headers=headers, allow_redirects=False,
+                               timeout=(self.config['connect_timeout'], self.config['read_timeout']),
+                               verify=self.config['verify'])
+        except (requests.Timeout, requests.ConnectionError) as exc:
+            raise _RetryableLoadError(
+                f'{type(exc).__name__} at {self._endpoint_context(url, redirects)}') from None
+
     def _put(self, session, payload, headers):
         url = self._url
         for redirects in range(4):
             # FE redirects to BE/CN on another host. Explicitly preserve PUT, body and auth.
-            with session.put(url, data=payload, headers=headers, allow_redirects=False,
-                             timeout=(self.config['connect_timeout'], self.config['read_timeout']),
-                             verify=self.config['verify']) as response:
+            with self._request(session, url, payload, headers, redirects) as response:
                 if response.status_code in (307, 308):
                     target = urljoin(url, response.headers.get('Location', ''))
                     parsed, original = urlsplit(target), urlsplit(self._url)
@@ -197,7 +219,8 @@ class StarRocksWriter(Writer):
                     url = target
                     continue
                 if response.status_code in (408, 429, 500, 502, 503, 504):
-                    return None
+                    raise _RetryableLoadError(
+                        f'HTTP {response.status_code} at {self._endpoint_context(url, redirects)}')
                 if response.status_code in (401, 403):
                     stage = 'initial endpoint' if redirects == 0 else f'redirect target (hop {redirects})'
                     raise RuntimeError(
@@ -223,12 +246,17 @@ class StarRocksWriter(Writer):
                    'strict_mode': 'true', 'max_filter_ratio': '0',
                    'timeout': str(self.config['load_timeout']), 'label': label}
         for attempt in range(self.config['max_retry'] + 1):
+            last_reason = 'No load result returned'
             stop = getattr(queue, 'stop', None)
             if stop is not None and stop.is_set():
                 raise ProcessingCancelled('StarRocks load cancelled')
             try:
                 result = self._put(session, payload, headers)
-            except (requests.Timeout, requests.ConnectionError):
+            except _RetryableLoadError as exc:
+                last_reason = str(exc)
+                result = None
+            except (requests.Timeout, requests.ConnectionError) as exc:
+                last_reason = type(exc).__name__
                 result = None
             except requests.RequestException:
                 raise RuntimeError(f'StarRocks Stream Load request failed; label={label}') from None
@@ -251,17 +279,22 @@ class StarRocksWriter(Writer):
                         return
                     if attempt == 0 or result.get('ExistingJobStatus') != 'RUNNING':
                         raise RuntimeError(f'StarRocks label not confirmed finished; label={label}')
+                    last_reason = 'Label Already Exists; ExistingJobStatus=RUNNING'
                 else:
                     # Never include response Message/ErrorURL: they may contain source values.
                     raise RuntimeError(f'StarRocks Stream Load rejected; label={label}; inspect server logs')
             if attempt < self.config['max_retry']:
                 delay = min(60, self.config['backoff_factor'] * 2 ** attempt)
+                logger.warning('StarRocks Stream Load attempt=%s/%s failed: %s; retry_in=%.1fs; label=%s',
+                               attempt + 1, self.config['max_retry'] + 1, last_reason, delay, label)
                 if stop is not None:
                     if stop.wait(delay):
                         raise ProcessingCancelled('StarRocks load cancelled')
                 else:
                     sleep(delay)
-        raise RuntimeError(f'StarRocks retry limit exceeded; label={label}; outcome may be uncertain')
+        raise RuntimeError(f'StarRocks retry limit exceeded; label={label}; '
+                           f'attempts={self.config["max_retry"] + 1}; last_error={last_reason}; '
+                           'outcome may be uncertain')
 
     def write_parallel(self, queue):
         self.rows_written = 0

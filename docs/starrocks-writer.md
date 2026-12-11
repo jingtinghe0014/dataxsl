@@ -68,6 +68,8 @@ HTTP PUT 地址为 `/api/{database}/{table}/_stream_load`，使用用户名密�
 
 重试耗尽或响应损坏可能意味着提交结果不确定；异常包含 label 便于查服务端记录。不会自动换 label 重传。此机制只覆盖一次作业中某批次的重试，不提供整作业重跑去重；重新执行作业会产生新 label。
 
+发生重试时输出 WARNING，包含尝试次数、等待秒数、失败类型（如 ConnectionError / ConnectTimeout / ReadTimeout / HTTP 503）、初始或重定向目标的主机与端口、label。耗尽时 `last_error` 保留最后原因；RUNNING 状态也单独标明。不会记录原始异常正文、URL 查询参数或响应体。看到 ConnectionError 应先检查端口映射和目标连通性，而不是直接增加重试次数。
+
 主流程仍为 validate → pre_deal → process_data → post_deal → invoke_hook。前后 SQL 独立连接、autocommit 执行，各 Stream Load 批次独立提交。失败不回滚已提交批次或已执行的 pre_sql。Publish Timeout 后的 post_sql 不能依赖该批数据已立即可见。并行写入不保证批次全局顺序，目标表的键模型决定重复键的最终行为。
 
 错误和日志不输出密码、请求体、服务端 Message 或 ErrorURL。只实现写入，不含 StarRocks Reader、自动建表、跨批事务、部分更新或 Merge Commit。
@@ -87,6 +89,8 @@ GRANT INSERT ON TABLE ods.etl_mdb_products TO USER 'datadealer'@'%';
 已有 DELETE、SELECT 或数据库级 DDL 权限不能代替 INSERT。若授权完整，继续核对 HTTP 端口是否对应同一集群、HTTP 凭据和代理/重定向目标的认证要求。401 / 403 不自动重试。
 
 ### 运行示例
+
+Docker 环境中 `http_port` 应填写宿主机实际开放的 Stream Load 入口端口。部分 all-in-one 镜像通过 8080 提供代理入口；此时配置 8080，而不是沿用默认 8030。以 `docker ps` 的端口映射和容器服务配置为准。如果直接连接 FE，还需保证宿主机能访问 FE 返回的 BE/CN 重定向地址。SQL 9030 可登录并不能证明 HTTP 导入入口连通。
 
 见 [MDB → StarRocks](../examples/mdb-to-starrocks.json)。可替换 Reader 为现有 Excel / REST API Reader，并按位置调整 column。
 
@@ -112,6 +116,8 @@ python main.py -job examples/mdb-to-starrocks.json \
 ```
 
 ## 验证
+
+2026-12-10：18 项 StarRocks 测试通过，新增网络错误类型、重定向目标地址、临时 HTTP 状态、重试次数及脱敏日志验证。本机排查确认 all-in-one 容器的宿主机入口为 8080，8030 未映射；仅做只读连接检查，未重跑带 pre_sql 的业务作业。
 
 ```bash
 PYTHONPATH=src python -B -m unittest discover -s tests/unit -p test_starrocks.py -v
