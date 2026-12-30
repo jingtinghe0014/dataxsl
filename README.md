@@ -26,7 +26,20 @@ python main.py -job examples/excel-to-mysql.json -p input_path=/path/to/input.xl
 PYTHONPATH=src python -B -m unittest discover -s tests/unit -t . -v
 ```
 
-当前可用链路为 Excel / REST API / MDB → MySQL / PostgreSQL / Oracle / StarRocks。多进程版已加入严格校验、故障退出、资源清理和读写列数检查（字段按位置对应）；异步版仍处于规划阶段。数据库操作按批次提交，失败不会撤销此前已提交的批次。
+当前可用链路为 Excel / TXT / REST API / MDB → MySQL / PostgreSQL / Oracle / StarRocks。多进程版已加入严格校验、故障退出、资源清理和读写列数检查（字段按位置对应）；异步版仍处于规划阶段。数据库操作按批次提交，失败不会撤销此前已提交的批次。
+
+### TXT 分隔文本读取
+
+`txt_reader` 逐行读取无表头的本地文本，支持自定义分隔符、按源索引选列和调序、类型转换及分批输出。默认使用 UTF-8，每批最多 1000 行。省略 `column` 时按原顺序读取全部字段。
+
+先按 [TXT Reader 使用说明](docs/txt-reader.md) 创建测试表并设置数据库环境变量，再用[配套样本](docs/examples/txt-demo.txt)运行 [TXT → MySQL 示例](docs/examples/txt-to-mysql.json)。
+
+```bash
+python main.py -job docs/examples/txt-to-mysql.json \
+  -p input_path=docs/examples/txt-demo.txt
+```
+
+[TPA → MySQL 示例](docs/examples/txt-tpa-to-mysql.json) 使用 SOH 分隔符 `"\u0001"`，将 16 个源字段按位置写入目标表。末列已包含 `CJRQ`，无需再用 `additive_attr` 追加日期。
 
 ### StarRocks 写入
 

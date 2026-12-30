@@ -1,10 +1,10 @@
 # DataXSL 多进程模型架构方案
 
-> 更新日期：2026-12-04。本篇描述 `main.py` / `src/dataxsl` 的当前实现，包含 Excel / REST API / MDB Reader、独立的 MySQL / PostgreSQL / Oracle / StarRocks Writer 及后续连接器边界。异步混合模型仍是独立规划，见 [异步模型架构方案](architecture-async.md)。
+> 更新日期：2026-12-30。本篇描述 `main.py` / `src/dataxsl` 的当前实现，包含 Excel / TXT / REST API / MDB Reader、独立的 MySQL / PostgreSQL / Oracle / StarRocks Writer 及后续连接器边界。异步混合模型仍是独立规划，见 [异步模型架构方案](architecture-async.md)。
 
 ## 1. 定位与运行模型
 
-DataXSL 是离线数据转换工具。简单多进程模型固定为**一条流水线：1 个读进程 + N 个写进程**，不按 channel 分片。目前可用插件是 ExcelReader、RestAPIReader、MDBReader、MySQLWriter、PostgreSQLWriter、OracleWriter 和 StarRocksWriter。
+DataXSL 是离线数据转换工具。简单多进程模型固定为**一条流水线：1 个读进程 + N 个写进程**，不按 channel 分片。目前可用插件是 ExcelReader、TxtReader、RestAPIReader、MDBReader、MySQLWriter、PostgreSQLWriter、OracleWriter 和 StarRocksWriter。
 
 | 配置 | 当前语义 |
 | --- | --- |
@@ -30,6 +30,7 @@ DataXSL 是离线数据转换工具。简单多进程模型固定为**一条流�
 | `src/dataxsl/reader.py`、`writer.py` | 插件抽象接口、资源清理和字段检查接口 |
 | `src/dataxsl/register.py` | 插件名称到类的注册与查找 |
 | `src/dataxsl/excel/excel_reader.py` | Excel 解密、表头检查、分批、选列、空值处理与连续 IDX |
+| `src/dataxsl/txt/txt_reader.py` | 分隔文本首行校验、按源索引选列、类型转换和分批读取 |
 | `src/dataxsl/restapi/restapi_reader.py` | HTTP 请求、可配置 Token 认证/刷新、分页、源列索引/类型处理和 DataFrame 分批 |
 | `src/dataxsl/mdb/mdb_reader.py` | ODBC 只读表扫描、fetchmany 分批、选列、可选类型转换和连接清理 |
 | `src/dataxsl/mysql/mysql_writer.py` | 独立实现 MySQL 参数校验、字段处理、连接、批次提交、计时和异常清理 |
@@ -43,9 +44,9 @@ DataXSL 是离线数据转换工具。简单多进程模型固定为**一条流�
 | `examples/excel-to-postgresql.json` | PostgreSQL 连接、schema 表名、会话超时及按位置写入示例 |
 | `tests/unit/`、`tests/worker_scenario.py` | 配置、Excel、模拟 SQL、CLI 及真实多进程故障测试 |
 
-包导入只注册已实现的 `excel_reader`、`restapi_reader`、`mdb_reader`、`mysql_writer`、`postgresql_writer`、`oracle_writer`、`starrocks_writer`，不初始化文件日志。MySQLReader、PostgreSQLReader、OracleReader 和其他 Writer（包括 REST Writer）仍是占位实现，不能通过 Job 使用。
+包导入只注册已实现的 `excel_reader`、`txt_reader`、`restapi_reader`、`mdb_reader`、`mysql_writer`、`postgresql_writer`、`oracle_writer`、`starrocks_writer`，不初始化文件日志。MySQLReader、PostgreSQLReader、OracleReader 和其他 Writer（包括 REST Writer）仍是占位实现，不能通过 Job 使用。
 
-本次核对时源码已无 `src/dataxsl/txt`。此前文档中的 TextReader/压缩文本缺陷属于历史实现，未在此次修复中恢复或扩展该插件。
+[`txt_reader`](txt-reader.md) 读取本地无表头的分隔文本。配置示例见 [TXT → MySQL](examples/txt-to-mysql.json)。
 
 ### 2.1 独立连接器与 Writer 接口
 
@@ -108,7 +109,7 @@ invoke_hook()
 
 Reader 子进程在 finally 中执行 cleanup；主进程也清理自身插件对象。Reader/Writer 的 post_deal 仍由主进程调用，不依赖子进程中产生的连接或文件对象。清理失败不能将成功作业继续报告为成功，也不覆盖已经发生的首个业务异常。Excel 解密在主进程的 Reader.pre_deal 中执行，临时路径保存在主进程 Reader 对象中。主进程无论预处理失败还是子进程被强制终止，都会在 cleanup 中删除该临时文件；子进程正常退出也执行幂等清理。读进程初始化时还可使用主进程拥有的作业临时目录，回收进程后由主进程兜底删除。
 
-配置、输入路径和解密在 pre_sql 之前执行。Sheet、表头、选列范围及实际读写列数检查在 process_data 的 Reader 初始化期间执行，发生在 pre_sql 之后；即使空输入也检查已知列信息。若这些检查失败，作业停止，但此前已提交的 pre_sql 不会撤销。逐行类型和数据错误也可能在读取过程中出现。
+配置、输入路径和解密在 pre_sql 之前执行。Excel 的 Sheet、表头、选列范围及实际读写列数检查在 process_data 的 Reader 初始化期间执行，发生在 pre_sql 之后；即使空输入也检查已知列信息。若这些检查失败，作业停止，但此前已提交的 pre_sql 不会撤销。逐行类型和数据错误也可能在读取过程中出现。
 
 以上流程图以 Excel 为例。REST Reader 保持相同主进程顺序：validate 不联网，pre_deal 解析认证密码；读进程 prepare_read 创建 HTTP Session、获取 Token、预取第一页并确定列，read_parallel 复用第一页循环读取。API 校验失败也发生在 pre_sql 之后。Token、Session 和请求响应留在读进程，认证重试不启动额外 Reader。详细配置及失败边界见 [REST API Reader](restapi-reader.md)。
 
@@ -219,6 +220,10 @@ chunk_size 默认 1000；use_cols 按表字段位置选列，column 的 index/ty
 
 Access 驱动使用只读连接；MDBTools 自身只读，但不传其不支持的 readonly 属性，DBQ 使用兼容格式。尾批次不足 chunk_size 时立即结束，避免 MDBTools EOF 后重启扫描。失败和取消时释放资源，结束标记仍由引擎发送。说明及配置见 [MDB Reader](mdb-reader.md)。
 
+### 5.2 TXT 文件读取
+
+`txt_reader` 在主进程校验时读取第一条非空记录，确定源字段数和输出索引，随后关闭文件。主进程在 `pre_sql` 前校验已知的输出列数。读进程重新打开文件，从头逐行检查字段数，按 `column` 数组顺序选取源字段并转换类型，再按 `chunk_size` 分批输出。分隔符和日期映射示例见 [TXT Reader](txt-reader.md)。
+
 ## 6. 按列顺序写入、类型与提交边界
 
 ### 6.1 读写字段按位置对应
@@ -241,7 +246,7 @@ Access 驱动使用只读连接；MDBTools 自身只读，但不传其不支持�
 
 这只是 writer 参数片段。Reader 依次输出账户、金额两列，追加业务日期后，依次写入 account、amount、biz_date。
 
-在 process_data 的 Reader 初始化阶段检查最终输出列数与目标列数，每批写入也检查列数；此时 pre_sql 已执行。按位置写入是正常行为，不再产生旧模式告警。字段含义和顺序由作业配置保证；数量相同但语义顺序错误无法自动识别。常量字段遇到多个同名源列时明确失败。
+主进程在 `pre_sql` 前检查 Reader 已知的输出列数。读进程初始化后若能确定输出列数，会再次校验。Writer 也会在每批写入前校验。按位置写入是正常行为，不再产生旧模式告警。字段含义和顺序由作业配置保证；数量相同但语义顺序错误无法自动识别。常量字段遇到多个同名源列时明确失败。
 
 Excel 的 `reader.parameter.column` 现在保留并应用类型配置，加载器不再移除它。`index` 是插入 IDX、执行 use_cols 后的输出列零基位置（支持整数或数字字符串）；只转换指定位置，不选列或重排，column 列表中的声明顺序不改变输出顺序。缺省、null、空列表或未指定 type 的列继续使用原有空值/整数归一化规则；可仅配置部分列。已有作业中曾被忽略的类型声明现在会生效，需检查它们与实际输出位置一致。
 

@@ -1,6 +1,6 @@
 # DataXSL 架构文档导航
 
-> 更新日期：2026-12-04。同步 MDB Reader、Oracle Writer、REST API Reader、独立连接器的设计边界及两种执行模型的实现状态。
+> 更新日期：2026-12-30。同步 TXT Reader、MDB Reader、Oracle Writer、REST API Reader、独立连接器的设计边界及两种执行模型的实现状态。
 
 项目统一以 **Python 3.12+** 为运行基线；多进程版按此声明安装要求，异步模型后续实现沿用同一版本基线。
 
@@ -14,6 +14,7 @@
 | 能力 | 多进程模型 | 异步混合模型 |
 | --- | --- | --- |
 | Excel 读取 | 已实现 `excel_reader` | 草稿，完整链路待实现 |
+| TXT 文件读取 | 已实现 [`txt_reader`](txt-reader.md)，按分隔符切分、选列和分批输出 | 待实现线程适配与装配 |
 | REST API 读取 | 已实现 `restapi_reader`，Token 认证、分页和分批输出 | 待实现逐批线程适配 |
 | MySQL 写入 | 已实现 `mysql_writer` | 待实现线程适配与装配 |
 | PostgreSQL 写入 | 已实现 `postgresql_writer`，使用 Psycopg 3 同步连接 | 待实现线程适配与装配 |
