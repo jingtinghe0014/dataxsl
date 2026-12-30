@@ -1,0 +1,75 @@
+{
+  "job": {
+    "setting": {
+      "channel": 1,
+      "parallel": 1,
+      "queue_size": 10
+    },
+    "content": [
+      {
+        "reader": {
+          "name": "mdb_reader",
+          "parameter": {
+            "path": "/data/${bizMonth}/vendor_a_${bizDate}.mdb",
+            "table": "Products",
+            "driver": "auto",
+            "chunk_size": 1000,
+            "use_cols": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7
+            ]
+          }
+        },
+        "writer": {
+          "name": "starrocks_writer",
+          "parameter": {
+            "writerMode": "insert",
+            "table": "etl_mdb_products_a",
+            "column": [
+              "product_id",
+              "product_code",
+              "product_name",
+              "list_price",
+              "is_active",
+              "product_category",
+              "product_subcategory",
+              "brand"
+            ],
+            "column_types": {
+              "product_id": "int",
+              "product_code": "string",
+              "product_name": "string",
+              "list_price": "decimal",
+              "is_active": "boolean",
+              "product_category": "string",
+              "product_subcategory": "string",
+              "brand": "string"
+            },
+            "pre_sql": [
+              "truncate table ods.etl_mdb_products_a"
+            ],
+            "db_config": {
+              "host": "${DB_HOST}",
+              "http_port": 8080,
+              "port": 9030,
+              "user": "${DB_USER}",
+              "password": "${DB_PASSWORD}",
+              "database": "ods"
+            },
+            "connect_timeout": 10,
+            "read_timeout": 660,
+            "load_timeout": 600,
+            "max_retry": 3,
+            "backoff_factor": 1
+          }
+        }
+      }
+    ]
+  }
+}

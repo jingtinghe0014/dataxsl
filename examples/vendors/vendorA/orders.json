@@ -1,0 +1,63 @@
+{
+  "job": {
+    "setting": {
+      "channel": 1,
+      "parallel": 1,
+      "queue_size": 10
+    },
+    "content": [
+      {
+        "reader": {
+          "name": "mdb_reader",
+          "parameter": {
+            "path": "/data/${bizMonth}/vendor_a_${bizDate}.mdb",
+            "table": "orders",
+            "driver": "auto",
+            "chunk_size": 1000,
+            "use_cols": [
+              0,
+              1,
+              2,
+              3
+            ]
+          }
+        },
+        "writer": {
+          "name": "starrocks_writer",
+          "parameter": {
+            "writerMode": "insert",
+            "table": "etl_mdb_orders_a",
+            "column": [
+              "order_id",
+              "customer_id",
+              "order_date",
+              "order_status"
+            ],
+            "column_types": {
+              "order_id": "int",
+              "customer_id": "int",
+              "order_date": "datetime",
+              "order_status": "string"
+            },
+            "pre_sql": [
+              "truncate table ods.etl_mdb_orders_a"
+            ],
+            "db_config": {
+              "host": "${DB_HOST}",
+              "http_port": 8080,
+              "port": 9030,
+              "user": "${DB_USER}",
+              "password": "${DB_PASSWORD}",
+              "database": "ods"
+            },
+            "connect_timeout": 10,
+            "read_timeout": 660,
+            "load_timeout": 600,
+            "max_retry": 3,
+            "backoff_factor": 1
+          }
+        }
+      }
+    ]
+  }
+}

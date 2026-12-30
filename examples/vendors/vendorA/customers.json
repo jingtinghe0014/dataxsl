@@ -1,0 +1,72 @@
+{
+  "job": {
+    "setting": {
+      "channel": 1,
+      "parallel": 1,
+      "queue_size": 10
+    },
+    "content": [
+      {
+        "reader": {
+          "name": "mdb_reader",
+          "parameter": {
+            "path": "/data/${bizMonth}/vendor_a_${bizDate}.mdb",
+            "table": "Customers",
+            "driver": "auto",
+            "chunk_size": 1000,
+            "use_cols": [
+              0,
+              1,
+              2,
+              3,
+              4,
+              5,
+              6
+            ]
+          }
+        },
+        "writer": {
+          "name": "starrocks_writer",
+          "parameter": {
+            "writerMode": "insert",
+            "table": "etl_mdb_customers_a",
+            "column": [
+              "customer_id",
+              "customer_name",
+              "city",
+              "notes",
+              "customer_segment",
+              "sales_region",
+              "acquisition_channel"
+            ],
+            "column_types": {
+              "customer_id": "int",
+              "customer_name": "string",
+              "city": "string",
+              "notes": "string",
+              "customer_segment": "string",
+              "sales_region": "string",
+              "acquisition_channel": "string"
+            },
+            "pre_sql": [
+              "truncate table ods.etl_mdb_customers_a"
+            ],
+            "db_config": {
+              "host": "${DB_HOST}",
+              "http_port": 8080,
+              "port": 9030,
+              "user": "${DB_USER}",
+              "password": "${DB_PASSWORD}",
+              "database": "ods"
+            },
+            "connect_timeout": 10,
+            "read_timeout": 660,
+            "load_timeout": 600,
+            "max_retry": 3,
+            "backoff_factor": 1
+          }
+        }
+      }
+    ]
+  }
+}

@@ -10,6 +10,31 @@ personal ETL tool transfers data from one medium to another.
 - `parallel=N` 只计算写入单元。第一版固定 N，队列不自动扩缩线程。
 - 分片仅在异步模型中调度：文件暂按单通道，数据库按主键或辅助键分片；分片数量与通道进程数独立。
 
+## Git 分支与发布
+
+`main` 保存最新已合并的代码。每次更新从同步后的 `main` 创建独立分支，完成测试后合并回 `main`。发布时从合并后的提交创建 `releaseX.Y.Z` 分支，后续开发继续从 `main` 开始。已发布的分支保留原提交。
+
+- `release1.0.0` 保留本次调整前的远程 `main`（`8ec5c95`）。
+- `release1.1.3` 包含 TXT Reader、配置示例和打包依赖。
+
+以下以 1.1.4 为例。开始更新时执行第一组命令，分支名可按实际任务调整。
+
+```bash
+git switch main
+git pull --ff-only origin main
+git switch -c update/1.1.4
+git push -u origin update/1.1.4
+```
+
+在更新分支上提交代码，更新 `src/dataxsl/__init__.py` 中的版本号并运行测试。推送最新提交后，向 `main` 提交合并请求。合并完成且确认 `main` 指向待发布提交后，创建发布分支。
+
+```bash
+git switch main
+git pull --ff-only origin main
+git branch release1.1.4 main
+git push -u origin release1.1.4
+```
+
 ## 架构文档
 
 - [多进程模型架构方案](docs/architecture-multiprocess.md)：单条流水线的执行流程、插件、配置与改进计划。
@@ -121,7 +146,7 @@ python main.py -job examples/excel-to-oracle.json \
 
 ```bash
 python -m pip wheel --no-deps --wheel-dir dist .
-python -m pip install ./dist/dataxsl-1.1.2-py3-none-any.whl
+python -m pip install ./dist/dataxsl-1.1.3-py3-none-any.whl
 python -m dataxsl --help
 python -m dataxsl -job /path/to/job.json -p bizDate=20240731 -p bizYear=2024
 # 也可使用安装后生成的 dataxsl 命令，参数相同。
@@ -133,14 +158,14 @@ python -m dataxsl -job /path/to/job.json -p bizDate=20240731 -p bizYear=2024
 
 ### Docker 与 Dagster
 
-将 `dist/dataxsl-1.1.2-py3-none-any.whl` 复制到 Dagster `user_code` 服务的 Docker 构建上下文根目录。在该服务的 Dockerfile 中加入以下步骤。若作业由独立的运行容器执行，也需在其镜像中安装 wheel。
+将 `dist/dataxsl-1.1.3-py3-none-any.whl` 复制到 Dagster `user_code` 服务的 Docker 构建上下文根目录。在该服务的 Dockerfile 中加入以下步骤。若作业由独立的运行容器执行，也需在其镜像中安装 wheel。
 
 ```dockerfile
-COPY dataxsl-1.1.2-py3-none-any.whl /tmp/
-RUN python -m pip install --no-cache-dir /tmp/dataxsl-1.1.2-py3-none-any.whl
+COPY dataxsl-1.1.3-py3-none-any.whl /tmp/
+RUN python -m pip install --no-cache-dir /tmp/dataxsl-1.1.3-py3-none-any.whl
 ```
 
-读取 MDB 时，将安装目标改为 `'/tmp/dataxsl-1.1.2-py3-none-any.whl[mdb]'`。Debian slim 镜像还需安装 `unixodbc` 和 `odbc-mdbtools`。在执行作业的容器内挂载 Job JSON 和输入数据，并按 Job 所需注入环境变量。
+读取 MDB 时，将安装目标改为 `'/tmp/dataxsl-1.1.3-py3-none-any.whl[mdb]'`。Debian slim 镜像还需安装 `unixodbc` 和 `odbc-mdbtools`。在执行作业的容器内挂载 Job JSON 和输入数据，并按 Job 所需注入环境变量。
 
 在已有 Dagster 项目的 `defs` 目录中添加以下定义。`check=True` 让 CLI 的非零退出码标记 Dagster 步骤失败。
 
