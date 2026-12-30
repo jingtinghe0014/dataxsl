@@ -10,6 +10,31 @@ personal ETL tool transfers data from one medium to another.
 - `parallel=N` 只计算写入单元。第一版固定 N，队列不自动扩缩线程。
 - 分片仅在异步模型中调度：文件暂按单通道，数据库按主键或辅助键分片；分片数量与通道进程数独立。
 
+## Git 分支与发布
+
+`main` 保存最新已合并的代码。每次更新从同步后的 `main` 创建独立分支，完成测试后合并回 `main`。发布时从合并后的提交创建 `releaseX.Y.Z` 分支，后续开发继续从 `main` 开始。已发布的分支保留原提交。
+
+- `release1.0.0` 保留本次调整前的远程 `main`（`8ec5c95`）。
+- `release1.1.3` 包含 TXT Reader、配置示例和打包依赖。
+
+以下以 1.1.4 为例。开始更新时执行第一组命令，分支名可按实际任务调整。
+
+```bash
+git switch main
+git pull --ff-only origin main
+git switch -c update/1.1.4
+git push -u origin update/1.1.4
+```
+
+在更新分支上提交代码，更新 `src/dataxsl/__init__.py` 中的版本号并运行测试。推送最新提交后，向 `main` 提交合并请求。合并完成且确认 `main` 指向待发布提交后，创建发布分支。
+
+```bash
+git switch main
+git pull --ff-only origin main
+git branch release1.1.4 main
+git push -u origin release1.1.4
+```
+
 ## 架构文档
 
 - [多进程模型架构方案](docs/architecture-multiprocess.md)：单条流水线的执行流程、插件、配置与改进计划。
@@ -26,7 +51,39 @@ python main.py -job examples/excel-to-mysql.json -p input_path=/path/to/input.xl
 PYTHONPATH=src python -B -m unittest discover -s tests/unit -t . -v
 ```
 
-当前可用链路为 Excel / REST API → MySQL / PostgreSQL / Oracle。多进程版已加入严格校验、故障退出、资源清理和读写列数检查（字段按位置对应）；异步版仍处于规划阶段。数据库操作按批次提交，失败不会撤销此前已提交的批次。
+当前可用链路为 Excel / TXT / REST API / MDB → MySQL / PostgreSQL / Oracle / StarRocks。多进程版已加入严格校验、故障退出、资源清理和读写列数检查（字段按位置对应）；异步版仍处于规划阶段。数据库操作按批次提交，失败不会撤销此前已提交的批次。
+
+### TXT 分隔文本读取
+
+`txt_reader` 逐行读取无表头的本地文本，支持自定义分隔符、按源索引选列和调序、类型转换及分批输出。默认使用 UTF-8，每批最多 1000 行。省略 `column` 时按原顺序读取全部字段。
+
+先按 [TXT Reader 使用说明](docs/txt-reader.md) 创建测试表并设置数据库环境变量，再用[配套样本](docs/examples/txt-demo.txt)运行 [TXT → MySQL 示例](docs/examples/txt-to-mysql.json)。
+
+```bash
+python main.py -job docs/examples/txt-to-mysql.json \
+  -p input_path=docs/examples/txt-demo.txt
+```
+
+[TPA → MySQL 示例](docs/examples/txt-tpa-to-mysql.json) 使用 SOH 分隔符 `"\u0001"`，将 16 个源字段按位置写入目标表。末列已包含 `CJRQ`，无需再用 `additive_attr` 追加日期。
+
+### StarRocks 写入
+
+`starrocks_writer` 使用 Stream Load，每个写进程通过独立 HTTP Session 上传 DataFrame 批次，支持位置对应、类型转换、附加字段和同 label 重试。`db_config.http_port` 默认 8030；前后 SQL 可选，使用 `db_config.port`（默认 9030）。配置与提交语义见 [StarRocks Writer](docs/starrocks-writer.md)，完整示例见 [MDB → StarRocks](examples/mdb-to-starrocks.json)。
+
+### MDB 文件读取
+
+`mdb_reader` 通过 ODBC 只读访问 Access `.mdb` 表，使用 fetchmany 按 chunk_size 分批输出 DataFrame，接入现有 1 读 + N 写多进程流水线。支持路径、表名、驱动、选列及可选类型转换；默认保留数据库原生类型，可在 Writer 中完成转换。
+
+```bash
+python -m pip install -e '.[mdb]'
+# macOS 还需 brew install mdbtools unixodbc；Windows 需 Access ODBC 驱动。
+python main.py -job examples/test_products.json \
+  -p input_path=tests/data/mdb/sample20261130.mdb -p source_table=Products
+```
+
+Windows、macOS、Linux 统一使用 `"driver": "auto"`，通过 pyodbc 自动定位平台的 Access / MDBTools ODBC 驱动；Linux 支持 multiarch、lib64 等常见库路径。非标准安装可设置环境变量 `DATAXSL_MDB_DRIVER`，或在 Job 中指定驱动名/库路径。各平台仍需安装对应的系统驱动。
+
+详见 [MDB Reader](docs/mdb-reader.md)，配置示例：[MySQL](examples/mdb-to-mysql.json)、[PostgreSQL](examples/mdb-to-postgresql.json)、[Oracle](examples/mdb-to-oracle.json)。运行前设置目标数据库环境变量并创建目标表。
 
 ### Excel 读取类型转换
 
@@ -88,12 +145,66 @@ python main.py -job examples/excel-to-oracle.json \
 ## Wheel 打包与测试环境安装
 
 ```bash
-python -m pip wheel --no-deps --no-build-isolation --wheel-dir dist .
-# 测试环境要求 Python 3.12+，pip 将从配置的软件源安装依赖。
-python -m pip install --upgrade --force-reinstall dataxsl-1.1.1-py3-none-any.whl
+python -m pip wheel --no-deps --wheel-dir dist .
+python -m pip install ./dist/dataxsl-1.1.3-py3-none-any.whl
 python -m dataxsl --help
 python -m dataxsl -job /path/to/job.json -p bizDate=20240731 -p bizYear=2024
 # 也可使用安装后生成的 dataxsl 命令，参数相同。
 ```
 
-wheel 包含程序和命令行入口，不包含业务 Job、输入文件、凭据或依赖的二进制包；请单独准备测试 Job 和数据。日志配置沿用当前工作目录下的 `config/logging-<APP_ENV>.yaml` 或 `config/logging.yaml`，缺省时输出 INFO 控制台日志。已有源码启动方式 `python main.py` 保留。无网络的测试环境需另行准备与其操作系统及 Python 版本匹配的依赖 wheel。
+[`requirements.txt`](requirements.txt) 声明同步 CLI 和连接器的直接运行依赖，Setuptools 将其写入 wheel 元数据。安装 wheel 时，pip 会从配置的软件源解析并安装这些依赖。离线部署需为目标 Linux 架构和 Python 版本准备依赖 wheel。
+
+请为运行环境提供业务 Job JSON、输入文件及数据库凭据。日志配置沿用当前工作目录下的 `config/logging-<APP_ENV>.yaml` 或 `config/logging.yaml`，缺省时输出 INFO 控制台日志。已有源码启动方式 `python main.py` 保留。
+
+### Docker 与 Dagster
+
+将 `dist/dataxsl-1.1.3-py3-none-any.whl` 复制到 Dagster `user_code` 服务的 Docker 构建上下文根目录。在该服务的 Dockerfile 中加入以下步骤。若作业由独立的运行容器执行，也需在其镜像中安装 wheel。
+
+```dockerfile
+COPY dataxsl-1.1.3-py3-none-any.whl /tmp/
+RUN python -m pip install --no-cache-dir /tmp/dataxsl-1.1.3-py3-none-any.whl
+```
+
+读取 MDB 时，将安装目标改为 `'/tmp/dataxsl-1.1.3-py3-none-any.whl[mdb]'`。Debian slim 镜像还需安装 `unixodbc` 和 `odbc-mdbtools`。在执行作业的容器内挂载 Job JSON 和输入数据，并按 Job 所需注入环境变量。
+
+在已有 Dagster 项目的 `defs` 目录中添加以下定义。`check=True` 让 CLI 的非零退出码标记 Dagster 步骤失败。
+
+```python
+import subprocess
+import sys
+
+import dagster as dg
+
+
+class DataxslConfig(dg.Config):
+    job_path: str
+    params: dict[str, str] = {}
+
+
+@dg.op
+def run_dataxsl(config: DataxslConfig) -> None:
+    command = [sys.executable, "-m", "dataxsl", "-job", config.job_path]
+    for key, value in config.params.items():
+        command.extend(["-p", f"{key}={value}"])
+    try:
+        subprocess.run(command, check=True)
+    except subprocess.CalledProcessError as exc:
+        raise dg.Failure(f"DataXSL 退出码为 {exc.returncode}，详见计算日志。") from None
+
+
+@dg.job
+def dataxsl_job():
+    run_dataxsl()
+```
+
+在 Dagster Launchpad 或调度定义中提供运行配置。`job_path` 和输入文件路径以执行容器内的挂载位置为准，凭据通过环境变量传入。
+
+```yaml
+ops:
+  run_dataxsl:
+    config:
+      job_path: /jobs/excel-to-mysql.json
+      params:
+        input_path: /data/input.xlsx
+        biz_date: "2026-12-11"
+```

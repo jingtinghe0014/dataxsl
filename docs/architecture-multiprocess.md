@@ -1,10 +1,10 @@
 # DataXSL 多进程模型架构方案
 
-> 更新日期：2026-09-29。本篇描述 `main.py` / `src/dataxsl` 的当前实现，包含 Excel / REST API Reader、独立的 MySQL / PostgreSQL / Oracle Writer 及后续连接器边界。异步混合模型仍是独立规划，见 [异步模型架构方案](architecture-async.md)。
+> 更新日期：2026-12-30。本篇描述 `main.py` / `src/dataxsl` 的当前实现，包含 Excel / TXT / REST API / MDB Reader、独立的 MySQL / PostgreSQL / Oracle / StarRocks Writer 及后续连接器边界。异步混合模型仍是独立规划，见 [异步模型架构方案](architecture-async.md)。
 
 ## 1. 定位与运行模型
 
-DataXSL 是离线数据转换工具。简单多进程模型固定为**一条流水线：1 个读进程 + N 个写进程**，不按 channel 分片。目前可用插件是 ExcelReader、RestAPIReader、MySQLWriter、PostgreSQLWriter 和 OracleWriter。
+DataXSL 是离线数据转换工具。简单多进程模型固定为**一条流水线：1 个读进程 + N 个写进程**，不按 channel 分片。目前可用插件是 ExcelReader、TxtReader、RestAPIReader、MDBReader、MySQLWriter、PostgreSQLWriter、OracleWriter 和 StarRocksWriter。
 
 | 配置 | 当前语义 |
 | --- | --- |
@@ -30,10 +30,13 @@ DataXSL 是离线数据转换工具。简单多进程模型固定为**一条流�
 | `src/dataxsl/reader.py`、`writer.py` | 插件抽象接口、资源清理和字段检查接口 |
 | `src/dataxsl/register.py` | 插件名称到类的注册与查找 |
 | `src/dataxsl/excel/excel_reader.py` | Excel 解密、表头检查、分批、选列、空值处理与连续 IDX |
+| `src/dataxsl/txt/txt_reader.py` | 分隔文本首行校验、按源索引选列、类型转换和分批读取 |
 | `src/dataxsl/restapi/restapi_reader.py` | HTTP 请求、可配置 Token 认证/刷新、分页、源列索引/类型处理和 DataFrame 分批 |
+| `src/dataxsl/mdb/mdb_reader.py` | ODBC 只读表扫描、fetchmany 分批、选列、可选类型转换和连接清理 |
 | `src/dataxsl/mysql/mysql_writer.py` | 独立实现 MySQL 参数校验、字段处理、连接、批次提交、计时和异常清理 |
 | `src/dataxsl/postgresql/postgresql_writer.py` | 独立实现 PostgreSQL 参数校验、字段处理、连接、批次提交、计时和异常清理 |
 | `src/dataxsl/oracle/oracle_writer.py` | 独立实现 Oracle 配置校验、位置绑定、连接、批次提交、计时和异常清理 |
+| `src/dataxsl/starrocks/starrocks_writer.py` | 独立实现 Stream Load JSON 批次、认证重定向、label 重试与结果检查 |
 | `src/dataxsl/transform.py` | Reader / Writer 复用的字段类型转换，坏值报错而不是静默变成空值 |
 | `src/dataxsl/utils.py` | ENC 凭据解析、外置密钥及历史密钥兼容、错误消息脱敏 |
 | `src/dataxsl/logging_config.py` | 主进程日志配置和工作进程日志转发 |
@@ -41,13 +44,13 @@ DataXSL 是离线数据转换工具。简单多进程模型固定为**一条流�
 | `examples/excel-to-postgresql.json` | PostgreSQL 连接、schema 表名、会话超时及按位置写入示例 |
 | `tests/unit/`、`tests/worker_scenario.py` | 配置、Excel、模拟 SQL、CLI 及真实多进程故障测试 |
 
-包导入只注册已实现的 `excel_reader`、`restapi_reader`、`mysql_writer`、`postgresql_writer`、`oracle_writer`，不初始化文件日志。MySQLReader、PostgreSQLReader、OracleReader 和其他 Writer（包括 REST Writer）仍是占位实现，不能通过 Job 使用。
+包导入只注册已实现的 `excel_reader`、`txt_reader`、`restapi_reader`、`mdb_reader`、`mysql_writer`、`postgresql_writer`、`oracle_writer`、`starrocks_writer`，不初始化文件日志。MySQLReader、PostgreSQLReader、OracleReader 和其他 Writer（包括 REST Writer）仍是占位实现，不能通过 Job 使用。
 
-本次核对时源码已无 `src/dataxsl/txt`。此前文档中的 TextReader/压缩文本缺陷属于历史实现，未在此次修复中恢复或扩展该插件。
+[`txt_reader`](txt-reader.md) 读取本地无表头的分隔文本。配置示例见 [TXT → MySQL](examples/txt-to-mysql.json)。
 
 ### 2.1 独立连接器与 Writer 接口
 
-MySQLWriter、PostgreSQLWriter 与 OracleWriter 分别直接继承 Writer。每种连接器拥有独立实现，参数 Schema、连接方式、批次处理和提交策略均放在对应插件中。
+MySQLWriter、PostgreSQLWriter、OracleWriter 与 StarRocksWriter 分别直接继承 Writer。每种连接器拥有独立实现，参数 Schema、连接方式、批次处理和提交策略均放在对应插件中。
 
 | 层次 | 当前职责 |
 | --- | --- |
@@ -55,10 +58,11 @@ MySQLWriter、PostgreSQLWriter 与 OracleWriter 分别直接继承 Writer。每�
 | `MySQLWriter` | 独立完成 Schema 校验、参数标准化、字段转换、PyMySQL 连接和事务、队列消费及计时 |
 | `PostgreSQLWriter` | 独立完成 Schema 校验、参数标准化、字段转换、Psycopg 连接和事务、队列消费及计时 |
 | `OracleWriter` | 独立完成 Schema 校验、Oracle 标识符及类型绑定、python-oracledb 连接和事务、队列消费及计时 |
+| `StarRocksWriter` | 独立完成 Stream Load HTTP 传输、JSON 批次编码、label 重试、状态与行数确认 |
 | `config.py / transform.py / utils.py` | 提供 Schema 校验、值转换和凭据处理等工具函数，插件按需调用 |
 | `DataProcessor / runtime.py` | 编排生命周期、管理进程与队列、监督失败和汇总结果 |
 
-当前三种数据库 Writer 的参数校验不建立连接。预处理、写入和后处理的连接都由执行该操作的进程创建，在对应调用结束时关闭；插件对象仅保存可序列化配置、SQL 和统计，不把活动连接传入子进程。虽然三者目前都采用按位置取值和逐批提交，其实现分别维护。
+当前各 Writer 的参数校验不建立连接。预处理、写入和后处理的连接都由执行该操作的进程创建，在对应调用结束时关闭；插件对象仅保存可序列化配置、SQL 和统计，不把活动连接传入子进程。各 Writer 均按位置取值和逐批确认成功，具体实现分别维护。
 
 后续 Iceberg、Hadoop、Greenplum 等连接器直接实现对应 Reader / Writer 接口，自行定义配置、资源打开与关闭、批次写入及成功确认方式。Writer 接口不要求连接器具备 db_config、SQL、游标、commit 或 rollback；本篇第 6 节的 SQL 及事务规则仅描述当前 MySQL / PostgreSQL / Oracle 实现。新增连接器应在自身文档中明确提交边界和失败后可能保留的结果，这些连接器当前尚未实现。
 
@@ -77,7 +81,7 @@ flowchart TD
     MAP --> R["复用 Workbook 与迭代器分批读取"]
     R --> Q["有界 Manager.Queue"]
     Q --> W["N 个写进程"]
-    W --> DB[(MySQL / PostgreSQL / Oracle)]
+    W --> DB[(MySQL / PostgreSQL / Oracle / StarRocks)]
     W --> SUCCESS["全部任务及进程成功结束"]
     SUCCESS --> POST["Reader.post_deal → Writer.post_deal → invoke_hook"]
     POST --> CLEAN["cleanup：始终执行"]
@@ -105,7 +109,7 @@ invoke_hook()
 
 Reader 子进程在 finally 中执行 cleanup；主进程也清理自身插件对象。Reader/Writer 的 post_deal 仍由主进程调用，不依赖子进程中产生的连接或文件对象。清理失败不能将成功作业继续报告为成功，也不覆盖已经发生的首个业务异常。Excel 解密在主进程的 Reader.pre_deal 中执行，临时路径保存在主进程 Reader 对象中。主进程无论预处理失败还是子进程被强制终止，都会在 cleanup 中删除该临时文件；子进程正常退出也执行幂等清理。读进程初始化时还可使用主进程拥有的作业临时目录，回收进程后由主进程兜底删除。
 
-配置、输入路径和解密在 pre_sql 之前执行。Sheet、表头、选列范围及实际读写列数检查在 process_data 的 Reader 初始化期间执行，发生在 pre_sql 之后；即使空输入也检查已知列信息。若这些检查失败，作业停止，但此前已提交的 pre_sql 不会撤销。逐行类型和数据错误也可能在读取过程中出现。
+配置、输入路径和解密在 pre_sql 之前执行。Excel 的 Sheet、表头、选列范围及实际读写列数检查在 process_data 的 Reader 初始化期间执行，发生在 pre_sql 之后；即使空输入也检查已知列信息。若这些检查失败，作业停止，但此前已提交的 pre_sql 不会撤销。逐行类型和数据错误也可能在读取过程中出现。
 
 以上流程图以 Excel 为例。REST Reader 保持相同主进程顺序：validate 不联网，pre_deal 解析认证密码；读进程 prepare_read 创建 HTTP Session、获取 Token、预取第一页并确定列，read_parallel 复用第一页循环读取。API 校验失败也发生在 pre_sql 之后。Token、Session 和请求响应留在读进程，认证重试不启动额外 Reader。详细配置及失败边界见 [REST API Reader](restapi-reader.md)。
 
@@ -206,7 +210,21 @@ Reader 子进程在 finally 中执行 cleanup；主进程也清理自身插件�
 
 未执行源文件内容的全部预扫描，不能保证所有脏数据都在 pre_sql 前发现。Calamine/工作簿缓冲不受 batch 队列容量严格限制。
 
-## 6. MySQL / PostgreSQL / Oracle 按列顺序写入、类型与事务
+### 5.1 MDB 文件读取
+
+Windows、macOS、Linux 共用 pyodbc 接口和 `driver: "auto"` 配置。驱动解析依次使用显式配置、`DATAXSL_MDB_DRIVER` 环境变量、平台注册名称、系统库发现；Linux 覆盖当前 Python 架构的 multiarch、lib64 和常规安装路径。系统 ODBC 驱动仍需独立安装。
+
+`mdb_reader` 使用可选依赖 pyodbc 和平台 Access/MDBTools ODBC 驱动，1 个读进程独立连接本地文件，按表 SELECT 并用 fetchmany 分批；保持主进程 validate → pre_deal → process_data → post_deal → invoke_hook 顺序。校验阶段检查文件、依赖和配置，读进程初始化才检查表与实际列数。连接、游标不参与 spawn 序列化。
+
+chunk_size 默认 1000；use_cols 按表字段位置选列，column 的 index/type/format 指选列后的输出位置。缺省保持驱动返回的原生类型，可将转换留给并行 Writer。保留 None 和空字符串，不删除全空行。Writer 按位置写入，不增加名称映射。
+
+Access 驱动使用只读连接；MDBTools 自身只读，但不传其不支持的 readonly 属性，DBQ 使用兼容格式。尾批次不足 chunk_size 时立即结束，避免 MDBTools EOF 后重启扫描。失败和取消时释放资源，结束标记仍由引擎发送。说明及配置见 [MDB Reader](mdb-reader.md)。
+
+### 5.2 TXT 文件读取
+
+`txt_reader` 在主进程校验时读取第一条非空记录，确定源字段数和输出索引，随后关闭文件。主进程在 `pre_sql` 前校验已知的输出列数。读进程重新打开文件，从头逐行检查字段数，按 `column` 数组顺序选取源字段并转换类型，再按 `chunk_size` 分批输出。分隔符和日期映射示例见 [TXT Reader](txt-reader.md)。
+
+## 6. 按列顺序写入、类型与提交边界
 
 ### 6.1 读写字段按位置对应
 
@@ -228,7 +246,7 @@ Reader 子进程在 finally 中执行 cleanup；主进程也清理自身插件�
 
 这只是 writer 参数片段。Reader 依次输出账户、金额两列，追加业务日期后，依次写入 account、amount、biz_date。
 
-在 process_data 的 Reader 初始化阶段检查最终输出列数与目标列数，每批写入也检查列数；此时 pre_sql 已执行。按位置写入是正常行为，不再产生旧模式告警。字段含义和顺序由作业配置保证；数量相同但语义顺序错误无法自动识别。常量字段遇到多个同名源列时明确失败。
+主进程在 `pre_sql` 前检查 Reader 已知的输出列数。读进程初始化后若能确定输出列数，会再次校验。Writer 也会在每批写入前校验。按位置写入是正常行为，不再产生旧模式告警。字段含义和顺序由作业配置保证；数量相同但语义顺序错误无法自动识别。常量字段遇到多个同名源列时明确失败。
 
 Excel 的 `reader.parameter.column` 现在保留并应用类型配置，加载器不再移除它。`index` 是插入 IDX、执行 use_cols 后的输出列零基位置（支持整数或数字字符串）；只转换指定位置，不选列或重排，column 列表中的声明顺序不改变输出顺序。缺省、null、空列表或未指定 type 的列继续使用原有空值/整数归一化规则；可仅配置部分列。已有作业中曾被忽略的类型声明现在会生效，需检查它们与实际输出位置一致。
 
@@ -296,6 +314,14 @@ MySQL 连接默认 `connect_timeout=10`、`read_timeout=30`、`write_timeout=30`
 
 配置和使用边界见 [Oracle Writer](oracle-writer.md)，完整示例见 [excel-to-oracle.json](../examples/excel-to-oracle.json)。
 
+### 6.6 StarRocks Writer
+
+`starrocks_writer` 直接实现 Writer，每个写进程独立创建 HTTP Session，将一批 DataFrame 按字段位置编码为目标列 JSON 数组，通过 Stream Load PUT 写入。支持 FE → BE/CN 的 307/308 重定向并保留认证，默认 HTTP 端口 8030。前后 SQL 通过独立 PyMySQL 连接执行，默认端口 9030；不复用其他 Writer 实现。
+
+每批生成唯一 label，网络和临时 HTTP 错误重试时复用 label 与请求体。检查导入状态、行数和零过滤；Publish Timeout 表示已提交、等待可见，不能重新提交；重试的 FINISHED 标签可确认成功，RUNNING 有界重试。失败保留 label 以便核查结果，不回滚先前批次；整作业重跑不保证去重。主进程生命周期及共享阻塞队列保持不变。
+
+参数、类型序列化、前后 SQL 和测试说明见 [StarRocks Writer](starrocks-writer.md)，示例见 [mdb-to-starrocks.json](../examples/mdb-to-starrocks.json)。
+
 ## 7. 配置、运行和示例
 
 ### 插件参数校验
@@ -303,9 +329,11 @@ MySQL 连接默认 `connect_timeout=10`、`read_timeout=30`、`write_timeout=30`
 主进程在执行任何 pre_deal 之前，分别调用一次 Reader.validate 和 Writer.validate。Job 结构由 config.py 的 JOB_SCHEMA 校验；插件参数由插件自身的 EXCEL_READER_SCHEMA、RESTAPI_READER_SCHEMA、MYSQL_WRITER_SCHEMA、POSTGRESQL_WRITER_SCHEMA 校验，复用 config.py 的 validate_schema。校验器基于 JSON Schema Draft 7，统一报告字段路径与违反的规则，不输出配置原值、密码或 SQL 内容。
 
 - Excel Schema：路径和 Sheet 名称、密码类型、批大小、表头索引、跳过行、选列索引及去重、IDX 开关、column 的 index/type/format 与重复索引检查。历史 parallel 和 encode 仍为兼容参数，不影响读取行为。
+- MDB Schema：文件路径、表名、驱动、可选密码、批大小、连接/查询超时、use_cols 及 column 的 index/type/format；MDBTools 不接受密码和查询超时，真实列宽在读进程初始化检查。
 - REST Schema：HTTP URL、GET/POST、JSON 数据路径、请求头及参数、用户名密码认证（URL 路径模板或参数）与 Token 提取配置、分页元数据路径、批大小、毫秒超时、额外重试次数、退避系数和源列索引/类型。
 - MySQL Schema：目标表和列名、重复目标列、insert 模式、session/pre_sql/post_sql 结构、常量值、column_types 类型定义、连接参数名称、端口和超时范围。其他受支持的驱动参数保留透传；驱动特有语义由 PyMySQL 检查。
 - Oracle Schema：连接地址三选一、用户名密码、端口和超时范围、可选 schema、目标标识符与大小写归一后的重复列检查；拒绝 autocommit=true 和未知参数。
+- StarRocks Schema：独立 HTTP/SQL 端口、凭据、目标表列、类型与附加字段、超时、重试、label 前缀和 TLS 校验；拒绝自定义过滤、宽松导入及未知配置。
 - PostgreSQL Schema：在自身插件中定义目标列、写入模式、SQL 和附加字段规则，按需引用通用类型定义；校验一段或两段表名、连接参数白名单、database/dbname 互斥、可选 schema 名称、整数端口与连接超时、SSL 模式及 keepalive 参数。允许 autocommit 缺省、false 或 null，校验后统一设为 false。
 - 为保持已有语义，整数参数仅接受 Python int，不接受布尔值或 1.0；数值参数拒绝 NaN/Infinity。默认值仍由构造函数及标准化代码填充，Schema 的 default 不用于自动赋值。SQL 字符串在校验通过后统一转换成列表。
 - 文件存在检查、ENC 解密、column_types 是否引用目标字段仍使用 Python 检查。Sheet、表头及实际读写列数检查仍在 process_data 的 Reader 初始化阶段执行，不提前打开文件，也不恢复字段映射。
@@ -354,6 +382,8 @@ DEBUG 日志仅允许 logger 名称为 dataxsl 或以 dataxsl. 开头的记录�
 
 ## 9. 测试与验收
 
+2026-12-04 StarRocks Writer 验证：15 项测试通过，覆盖配置、JSON 位置与类型、HTTP 认证重定向、同 label 重试、状态与行数校验，以及真实 spawn 1 读 + 3 写进程成功/失败清理。使用本地 HTTP 服务和模拟 SQL，未连接真实 StarRocks 集群。
+
 2026-09-29 Excel 类型转换验证：完整回归 114 项测试通过，覆盖配置加载保留 column、混合文本/数字转换、Decimal、日期格式、空值、IDX/use_cols 后的位置、错误定位与清理，以及 Excel → 3 个 Oracle 写进程的类型传递（数据库连接模拟）。
 
 2026-09-28 Oracle Writer 验证记录：Python 3.12.7 / python-oracledb 3.4.2，完整回归 109 项测试通过；包含 3 个真实 spawn 写进程消费共享队列、逐批提交、失败回滚、停止后处理及资源回收。数据库连接使用事务模拟对象，未连接真实 Oracle。公开 JSON 示例通过配置加载和 Writer 校验；临时构建的 wheel 确认包含 Oracle 插件、驱动依赖及 Python >=3.12 元数据。
@@ -381,14 +411,14 @@ PYTHONPATH=src python -B -m unittest discover -s tests/unit -t . -v
 
 ## 10. 修复范围与保留限制
 
-当前已实现单流水线的故障退出、Excel 清理和数据处理、MySQL/PostgreSQL/Oracle 按列顺序写入和事务异常传播，以及 CLI、依赖与日志管理。MySQLWriter、PostgreSQLWriter 和 OracleWriter 均为直接实现 Writer 接口的独立连接器；PostgreSQL 和 Oracle 目前仅支持写入，没有改动异步运行代码。
+当前已实现单流水线的故障退出、Excel 清理和数据处理、MySQL/PostgreSQL/Oracle 按列顺序写入和事务异常传播、StarRocks Stream Load 批次提交，以及 CLI、依赖与日志管理。各 Writer 均直接实现 Writer 接口；PostgreSQL、Oracle 和 StarRocks 目前仅支持写入，没有改动异步运行代码。
 
 保留的边界：
 
 1. 全作业原子发布、幂等重试和断点续传尚未实现，前后 SQL 与批次提交仍独立。
 2. 读写字段按位置对应，作业配置需保证字段顺序一致；不自动检测同列数的语义错位。
 3. 历史 ENC 密钥仍有兼容回退，不能替代独立凭据管理。
-4. TextReader、数据库 Reader、REST Writer 等不在当前可用插件中，不恢复已移除实现或扩展占位能力。
+4. TextReader、服务端数据库 Reader、REST Writer 等不在当前可用插件中，不恢复已移除实现或扩展占位能力。
 5. 不实现多 channel 分片，也不在简单模型中引入协程队列。
 6. 故障/取消提供有期限的退出路径；没有为所有正常作业设置全局运行时限，数据库 I/O 依靠连接参数的超时。
 

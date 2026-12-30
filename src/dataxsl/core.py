@@ -75,6 +75,10 @@ class DataProcessor:
             with self._timed('validate_seconds'):
                 self.reader.validate()
                 self.writer.validate()
+                # Some readers already know their output before the worker opens the source.
+                columns = self.reader.output_columns()
+                if columns is not None:
+                    self.writer.validate_columns(columns)
             with self._timed('pre_seconds'):
                 self.pre_deal()
             with self._timed('pipeline_seconds'):

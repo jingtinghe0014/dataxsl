@@ -1,0 +1,65 @@
+{
+  "job": {
+    "setting": {
+      "channel": 1,
+      "parallel": 4,
+      "queue_size": 10
+    },
+    "content": [
+      {
+        "reader": {
+          "name": "mdb_reader",
+          "parameter": {
+            "path": "${input_path}",
+            "table": "${source_table}",
+            "driver": "auto",
+            "chunk_size": 1000,
+            "use_cols": [
+              0,
+              1,
+              2,
+              3,
+              4
+            ]
+          }
+        },
+        "writer": {
+          "name": "starrocks_writer",
+          "parameter": {
+            "writerMode": "insert",
+            "table": "etl_mdb_products",
+            "column": [
+              "product_id",
+              "product_code",
+              "product_name",
+              "list_price",
+              "is_active"
+            ],
+            "column_types": {
+              "product_id": "int",
+              "product_code": "string",
+              "product_name": "string",
+              "list_price": "decimal"
+            },
+            "additive_attr": {},
+            "pre_sql": [],
+            "post_sql": [],
+            "db_config": {
+              "host": "${DB_HOST}",
+              "http_port": 8030,
+              "port": 9030,
+              "user": "${DB_USER}",
+              "password": "${DB_PASSWORD}",
+              "database": "${DB_NAME}"
+            },
+            "connect_timeout": 10,
+            "read_timeout": 660,
+            "load_timeout": 600,
+            "max_retry": 3,
+            "backoff_factor": 1
+          }
+        }
+      }
+    ]
+  }
+}

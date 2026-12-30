@@ -1,0 +1,57 @@
+{
+  "job": {
+    "setting": {"channel": 1, "parallel": 1, "queue_size": 10},
+    "content": [
+      {
+        "reader": {
+          "name": "txt_reader",
+          "mode": "readOnly",
+          "parameter": {
+            "path": "${input_dir}/${bizDate}/000027-JRCPXXB-${bizDate}.txt",
+            "encode": "utf-8",
+            "fieldDelimiter": "\u0001",
+            "chunk_size": 1000,
+            "column": [
+              {"index": "0", "type": "string"},
+              {"index": "1", "type": "string"},
+              {"index": "2", "type": "string"},
+              {"index": "3", "type": "string"},
+              {"index": "4", "type": "string"},
+              {"index": "5", "type": "string"},
+              {"index": "6", "type": "string"},
+              {"index": "7", "type": "string"},
+              {"index": "8", "type": "string"},
+              {"index": "9", "type": "string"},
+              {"index": "10", "type": "string"},
+              {"index": "11", "type": "string"},
+              {"index": "12", "type": "string"},
+              {"index": "13", "type": "string"},
+              {"index": "14", "type": "string"},
+              {"index": "15", "type": "string"}
+            ]
+          }
+        },
+        "writer": {
+          "name": "mysql_writer",
+          "parameter": {
+            "writerMode": "insert",
+            "table": "etl_east2_jrcpxxb_tpa",
+            "column": [
+              "LSH", "BXJGDM", "BXJGMC", "JRCPBH", "JRCPQC", "CPPZZCBAH",
+              "CPDM", "CPFL", "CPDJJG", "CPGLRQC", "GLRTYSHXYDM", "CPTGRQC",
+              "TGRTYSHXYDM", "DCZC", "TZZ", "CJRQ"
+            ],
+            "db_config": {
+              "host": "${DB_HOST}",
+              "port": 3308,
+              "user": "${DB_USER}",
+              "password": "${DB_PASSWORD}",
+              "database": "${DB_NAME}",
+              "charset": "utf8mb4"
+            }
+          }
+        }
+      }
+    ]
+  }
+}

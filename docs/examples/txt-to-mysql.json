@@ -1,0 +1,39 @@
+{
+  "job": {
+    "setting": {"channel": 1, "parallel": 1, "queue_size": 10},
+    "content": [
+      {
+        "reader": {
+          "name": "txt_reader",
+          "parameter": {
+            "path": "${input_path}",
+            "fieldDelimiter": "|",
+            "encode": "utf-8",
+            "chunk_size": 1000,
+            "column": [
+              {"index": 0, "type": "string"},
+              {"index": 3, "type": "date", "format": "yyyyMMdd"},
+              {"index": 2, "type": "decimal"}
+            ]
+          }
+        },
+        "writer": {
+          "name": "mysql_writer",
+          "parameter": {
+            "writerMode": "insert",
+            "table": "etl_txt_demo",
+            "column": ["product_code", "biz_date", "amount"],
+            "db_config": {
+              "host": "${DB_HOST}",
+              "port": 3306,
+              "user": "${DB_USER}",
+              "password": "${DB_PASSWORD}",
+              "database": "${DB_NAME}",
+              "charset": "utf8mb4"
+            }
+          }
+        }
+      }
+    ]
+  }
+}
